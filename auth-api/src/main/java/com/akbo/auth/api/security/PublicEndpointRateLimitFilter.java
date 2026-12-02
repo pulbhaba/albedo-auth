@@ -5,6 +5,8 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -14,9 +16,12 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+// Runs ahead of the Spring Security chain so form login attempts are throttled too
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @Component
 public class PublicEndpointRateLimitFilter extends OncePerRequestFilter {
     private static final String REGISTER_PATH = "/public/user/register";
+    private static final String LOGIN_PATH = "/login";
     private static final String RESET_PATH_SUFFIX = "/reset-password";
 
     private final RateLimitProperties properties;
@@ -47,9 +52,12 @@ public class PublicEndpointRateLimitFilter extends OncePerRequestFilter {
         if (REGISTER_PATH.equals(path) && "POST".equalsIgnoreCase(request.getMethod())) {
             return ":register";
         }
+        if (LOGIN_PATH.equals(path) && "POST".equalsIgnoreCase(request.getMethod())) {
+            return ":login";
+        }
         if (path.startsWith("/public/user/")
-                        && path.endsWith(RESET_PATH_SUFFIX)
-                        && "GET".equalsIgnoreCase(request.getMethod())) {
+                && path.endsWith(RESET_PATH_SUFFIX)
+                && "GET".equalsIgnoreCase(request.getMethod())) {
             return ":password-reset";
         }
         return null;
