@@ -13,14 +13,18 @@ import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.builders.AuthenticationManagerBuilder;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
+import org.springframework.security.oauth2.server.authorization.token.JwtEncodingContext;
+import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenCustomizer;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -28,6 +32,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Configuration
 @RequiredArgsConstructor
@@ -41,8 +46,13 @@ public class BasicAuthWebSecurityConfiguration {
     private final SocialLoginProperties socialLoginProperties;
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http, ApplicationContext context)
+    public SecurityFilterChain filterChain(
+            HttpSecurity http, ApplicationContext context, UserService userService)
             throws Exception {
+        // Form login authenticates through the chain's own manager (which also carries the JWT
+        // resource-server provider), so register the user lookup on the chain. The lookup also
+        // publishes the events that drive account lockout.
+        http.userDetailsService(username -> toPrincipal(userService.loadUserByUsername(username)));
         http.authorizeHttpRequests(
                         requests ->
                                 requests.requestMatchers("/admin/**")
@@ -53,9 +63,14 @@ public class BasicAuthWebSecurityConfiguration {
                                         .permitAll()
                                         .anyRequest()
                                         .authenticated())
-                .csrf(AbstractHttpConfigurer::disable)
+                // The API is stateless; CSRF protection applies only to the hosted login form
+                .csrf(
+                        csrf ->
+                                csrf.requireCsrfProtectionMatcher(
+                                        new AntPathRequestMatcher("/login", "POST")))
                 .cors(withDefaults())
                 .httpBasic(withDefaults())
+                .formLogin(withDefaults())
                 .oauth2ResourceServer(
                         oauth2 ->
                                 oauth2.jwt(
@@ -116,6 +131,42 @@ public class BasicAuthWebSecurityConfiguration {
                 http.getSharedObject(AuthenticationManagerBuilder.class);
         builder.userDetailsService(userService).passwordEncoder(passwordEncoder());
         return builder.build();
+    }
+
+    /**
+     * Authorization-code flow persists the authenticated principal with the authorization, and only
+     * Spring Security's own user type is safe to serialise there, so expose the account as a plain
+     * {@link org.springframework.security.core.userdetails.User}.
+     */
+    private static UserDetails toPrincipal(UserDetails account) {
+        return new org.springframework.security.core.userdetails.User(
+                account.getUsername(),
+                account.getPassword(),
+                account.isEnabled(),
+                account.isAccountNonExpired(),
+                account.isCredentialsNonExpired(),
+                account.isAccountNonLocked(),
+                account.getAuthorities().stream()
+                        .map(authority -> new SimpleGrantedAuthority(authority.getAuthority()))
+                        .toList());
+    }
+
+    /** Adds the same {@code roles} claim the password grant issues to authorization-code tokens. */
+    @Bean
+    public OAuth2TokenCustomizer<JwtEncodingContext> rolesClaimCustomizer() {
+        return context -> {
+            if (!OAuth2TokenType.ACCESS_TOKEN.equals(context.getTokenType())) {
+                return;
+            }
+            // A mutable list: the persisted claims are deserialised with a restricted allowlist
+            context.getClaims()
+                    .claim(
+                            "roles",
+                            context.getPrincipal().getAuthorities().stream()
+                                    .map(GrantedAuthority::getAuthority)
+                                    .sorted()
+                                    .collect(Collectors.toCollection(ArrayList::new)));
+        };
     }
 
     @Bean

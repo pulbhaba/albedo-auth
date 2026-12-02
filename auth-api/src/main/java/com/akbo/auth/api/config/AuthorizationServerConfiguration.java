@@ -3,6 +3,9 @@ package com.akbo.auth.api.config;
 import com.akbo.auth.api.jose.Keys;
 import com.akbo.auth.api.oauth.password.OAuth2PasswordAuthenticationProvider;
 import com.akbo.auth.api.oauth.password.PasswordAuthenticationConverter;
+import com.akbo.auth.api.oauth.publicclient.PublicClientRefreshAuthenticationConverter;
+import com.akbo.auth.api.oauth.publicclient.PublicClientRefreshAuthenticationProvider;
+import com.akbo.auth.api.oauth.publicclient.PublicClientRefreshTokenGenerator;
 import com.akbo.auth.api.service.TokenLogoutService;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
@@ -14,6 +17,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -23,6 +27,7 @@ import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
+import org.springframework.security.oauth2.core.OAuth2Token;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.JwtValidators;
@@ -38,7 +43,15 @@ import org.springframework.security.oauth2.server.authorization.config.annotatio
 import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
 import org.springframework.security.oauth2.server.authorization.settings.ClientSettings;
 import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
+import org.springframework.security.oauth2.server.authorization.token.DelegatingOAuth2TokenGenerator;
+import org.springframework.security.oauth2.server.authorization.token.JwtEncodingContext;
+import org.springframework.security.oauth2.server.authorization.token.JwtGenerator;
+import org.springframework.security.oauth2.server.authorization.token.OAuth2AccessTokenGenerator;
+import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenCustomizer;
+import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
+import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
 
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
@@ -51,7 +64,9 @@ public class AuthorizationServerConfiguration {
     @Order(Ordered.HIGHEST_PRECEDENCE)
     public SecurityFilterChain authorizationServerSecurityFilterChain(
             final HttpSecurity http,
-            final OAuth2PasswordAuthenticationProvider passwordAuthenticationProvider)
+            final OAuth2PasswordAuthenticationProvider passwordAuthenticationProvider,
+            final RegisteredClientRepository registeredClientRepository,
+            final AuthorizationServerSettings authorizationServerSettings)
             throws Exception {
         OAuth2AuthorizationServerConfiguration.applyDefaultSecurity(http);
 
@@ -65,7 +80,24 @@ public class AuthorizationServerConfiguration {
                                     .accessTokenRequestConverter(
                                             new PasswordAuthenticationConverter())
                                     .authenticationProvider(passwordAuthenticationProvider));
+            // Public (mobile) clients refresh and revoke tokens with client_id only
+            authorizationServerConfigurer.clientAuthentication(
+                    clientAuthentication ->
+                            clientAuthentication
+                                    .authenticationConverter(
+                                            new PublicClientRefreshAuthenticationConverter(
+                                                    authorizationServerSettings))
+                                    .authenticationProvider(
+                                            new PublicClientRefreshAuthenticationProvider(
+                                                    registeredClientRepository)));
         }
+
+        // Send unauthenticated browsers hitting /oauth2/authorize to the hosted login page
+        http.exceptionHandling(
+                exceptions ->
+                        exceptions.defaultAuthenticationEntryPointFor(
+                                new LoginUrlAuthenticationEntryPoint("/login"),
+                                createHtmlRequestMatcher()));
 
         return http.build();
     }
@@ -81,7 +113,11 @@ public class AuthorizationServerConfiguration {
                             "${app.auth.client-redirect-uri:http://127.0.0.1:8080/login/oauth2/code/albedo-client}")
                     final String redirectUri,
             @Value("${app.auth.access-token-ttl:PT1H}") final String accessTokenTtlValue,
-            @Value("${app.auth.refresh-token-ttl:PT12H}") final String refreshTokenTtlValue) {
+            @Value("${app.auth.refresh-token-ttl:PT12H}") final String refreshTokenTtlValue,
+            @Value("${app.auth.mobile.client-id:albedo-mobile}") final String mobileClientId,
+            @Value("${app.auth.mobile.redirect-uris:org.akbo.albedo.novels:/oauth2redirect}")
+                    final String mobileRedirectUris,
+            @Value("${app.auth.mobile.scopes:read,write}") final String mobileScopes) {
 
         final Duration accessTokenTtl =
                 parseDuration(accessTokenTtlValue, "app.auth.access-token-ttl");
@@ -130,7 +166,75 @@ public class AuthorizationServerConfiguration {
         if (repository.findByClientId(clientId) == null) {
             repository.save(registeredClient);
         }
+        if (repository.findByClientId(mobileClientId) == null) {
+            repository.save(
+                    mobileClient(
+                            mobileClientId,
+                            mobileScopes,
+                            mobileRedirectUris,
+                            accessTokenTtl,
+                            refreshTokenTtl));
+        }
         return repository;
+    }
+
+    /**
+     * Public client for the native mobile apps: no secret, PKCE required, authorization code and
+     * refresh grants only, rotating refresh tokens.
+     */
+    private static RegisteredClient mobileClient(
+            final String clientId,
+            final String scopes,
+            final String redirectUris,
+            final Duration accessTokenTtl,
+            final Duration refreshTokenTtl) {
+        final RegisteredClient.Builder builder =
+                RegisteredClient.withId(clientId)
+                        .clientId(clientId)
+                        .clientAuthenticationMethod(ClientAuthenticationMethod.NONE)
+                        .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                        .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
+                        .tokenSettings(
+                                TokenSettings.builder()
+                                        .accessTokenTimeToLive(accessTokenTtl)
+                                        .refreshTokenTimeToLive(refreshTokenTtl)
+                                        .reuseRefreshTokens(false)
+                                        .build())
+                        .clientSettings(
+                                ClientSettings.builder()
+                                        .requireAuthorizationConsent(false)
+                                        .requireProofKey(true)
+                                        .build());
+
+        for (final String redirectUri : redirectUris.split(",")) {
+            final String trimmed = redirectUri.trim();
+            if (!trimmed.isEmpty()) {
+                builder.redirectUri(trimmed);
+            }
+        }
+        for (final String scope : scopes.split(",")) {
+            final String trimmed = scope.trim();
+            if (!trimmed.isEmpty()) {
+                builder.scope(trimmed);
+            }
+        }
+        return builder.build();
+    }
+
+    /**
+     * Same generators as the framework default, except that public clients also receive a refresh
+     * token (the default withholds it) and access tokens carry the {@code roles} claim. Refresh
+     * tokens for the mobile client rotate on every use.
+     */
+    @Bean
+    public OAuth2TokenGenerator<OAuth2Token> tokenGenerator(
+            final org.springframework.security.oauth2.jwt.JwtEncoder jwtEncoder,
+            final OAuth2TokenCustomizer<JwtEncodingContext> rolesClaimCustomizer) {
+        final JwtGenerator jwtGenerator = new JwtGenerator(jwtEncoder);
+        jwtGenerator.setJwtCustomizer(rolesClaimCustomizer);
+        final OAuth2AccessTokenGenerator accessTokenGenerator = new OAuth2AccessTokenGenerator();
+        return new DelegatingOAuth2TokenGenerator(
+                jwtGenerator, accessTokenGenerator, new PublicClientRefreshTokenGenerator());
     }
 
     @Bean
@@ -196,6 +300,12 @@ public class AuthorizationServerConfiguration {
                 registeredClientRepository,
                 jwtEncoder,
                 authorizationServerSettings);
+    }
+
+    private static MediaTypeRequestMatcher createHtmlRequestMatcher() {
+        final MediaTypeRequestMatcher matcher = new MediaTypeRequestMatcher(MediaType.TEXT_HTML);
+        matcher.setIgnoredMediaTypes(java.util.Set.of(MediaType.ALL));
+        return matcher;
     }
 
     private static Duration parseDuration(final String value, final String propertyName) {

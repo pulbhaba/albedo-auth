@@ -104,6 +104,25 @@ OAuth2 and Client Registration:
 - `app.auth.access-token-ttl` (env: `APP_AUTH_ACCESS_TOKEN_TTL`, ISO-8601 duration, default: `PT1H`)
 - `app.auth.refresh-token-ttl` (env: `APP_AUTH_REFRESH_TOKEN_TTL`, ISO-8601 duration, default: `PT12H`)
 
+Mobile (public PKCE) client:
+
+- A second client, `albedo-mobile`, is registered on startup when absent. It is a public client (no secret) that
+  must use Authorization Code + PKCE (`S256`) and may use only the `authorization_code` and `refresh_token` grants.
+  It cannot use the password or client-credentials grants. The existing `albedo-client` is unchanged.
+- Users sign in on the hosted `/login` form (CSRF-protected, subject to account lockout and rate limiting) when
+  the app opens `/oauth2/authorize` in the system browser.
+- Refresh tokens rotate on every use; the old token stops working. A refresh token alone (plus the `client_id`)
+  refreshes or revokes (`POST /oauth2/revoke`) for this client, so the apps must keep it in secure storage.
+- Access tokens carry the same `roles` claim as the password grant. OIDC is not enabled, so request the `read`
+  and `write` scopes, not `openid`.
+- `app.auth.mobile.client-id` (env: `APP_AUTH_MOBILE_CLIENT_ID`, default: `albedo-mobile`)
+- `app.auth.mobile.redirect-uris` (env: `APP_AUTH_MOBILE_REDIRECT_URIS`, comma separated, default:
+  `org.akbo.albedo.novels:/oauth2redirect`)
+- `app.auth.mobile.scopes` (env: `APP_AUTH_MOBILE_SCOPES`, default: `read,write`)
+- Registration only happens when the client is absent, so changing these values on an existing database requires
+  updating or deleting the stored `oauth2_registered_client` row.
+- `POST /login` is rate limited per client IP like the public endpoints below.
+
 Notifications (Password Reset):
 
 - `notification.email.enabled` (default: `false`)
