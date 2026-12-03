@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-
 import com.akbo.auth.api.config.AccountLockoutProperties;
 import com.akbo.auth.dao.entity.User;
 import com.akbo.auth.dao.repository.UserRepository;

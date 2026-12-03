@@ -2,7 +2,6 @@ package com.akbo.auth.dao.entity;
 
 import static org.junit.jupiter.api.Assertions.*;
 import com.akbo.auth.dto.Role;
-
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;

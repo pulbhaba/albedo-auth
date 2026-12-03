@@ -66,6 +66,6 @@ spotless {
         removeUnusedImports()
         trimTrailingWhitespace()
         endWithNewline()
-        replaceRegex 'Remove extra separation in import group', '^(import [^;]+;)\\n\\n(import (?!java\\.|javax\\.)[^;]+;)', '$1\n$2'
+        replaceRegex 'Remove extra separation in import group', '^(import [^;]+;)\\n\\n(?=import (?!java\\.|javax\\.))', '$1\n'
     }
 }
