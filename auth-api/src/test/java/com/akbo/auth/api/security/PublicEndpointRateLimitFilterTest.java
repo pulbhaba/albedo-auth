@@ -2,7 +2,6 @@ package com.akbo.auth.api.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import com.akbo.auth.api.config.RateLimitProperties;
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;

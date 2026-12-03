@@ -2,7 +2,6 @@ package com.akbo.auth.util;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-
 import com.akbo.auth.exception.BadRequestException;
 import org.junit.jupiter.api.Test;
 

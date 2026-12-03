@@ -2,7 +2,6 @@ package com.akbo.auth.api.security;
 
 import static org.junit.jupiter.api.Assertions.*;
 import com.akbo.auth.util.PasswordTools;
-
 import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;
