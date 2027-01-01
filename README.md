@@ -62,12 +62,12 @@ With the `prod` profile eXplosion refuses to start while a development fallback 
 ## Local development
 
 ```bash
-scripts/run-dev.sh            # uses ../auth (the eXplosion checkout in the Albedo workspace)
+scripts/run-dev.sh            # uses ../../../eXplosion (a checkout next to the Albedo workspace)
 scripts/run-dev.sh ~/src/eXplosion
 ```
 
-The Albedo workspace's `infrastructure/docker-compose.yml` builds eXplosion from source and
-mounts `config/` into the container.
+The Albedo workspace's `infrastructure/docker-compose.yml` builds this repository's `Dockerfile`, so
+it runs the release in `EXPLOSION_VERSION`, and mounts `config/` into the container.
 
 ## Releases
 
